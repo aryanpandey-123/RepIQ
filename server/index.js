@@ -191,7 +191,7 @@ app.use((_request, response) => {
   try {
     await ensureSchema();
     app.listen(port, host, () => {
-      console.log(`RepIQ API running on http://${host}:${port}`);
+      console.log(`RepIQ API running on http://0.0.0.0:${port}`);
     });
   } catch (err) {
     console.error("Failed to initialize database:", err);
