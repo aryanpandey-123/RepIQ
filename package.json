@@ -4,9 +4,9 @@
   "private": true,
   "scripts": {
   "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
-  "dev:client": "next dev --dir client -p 3000",
+  "dev:client": "cd client && next dev -p 3000",
   "dev:server": "node --watch server/index.js",
-  "build": "next build --dir client",
+  "build": "cd client && next build",
   "start": "concurrently \"npm run start:server\" \"npm run start:client\"",
   "start:client": "next start --dir client -p 3000",
   "start:server": "node server/index.js"
