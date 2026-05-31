@@ -6,7 +6,8 @@ A full-stack workout tracker for logging exercises, body measurements, progress 
 
 - Frontend: React with Next.js
 - Backend: Node.js with Express
-- Database: SQLite via `better-sqlite3`
+- Database: Docker + Postgres
+            
 
 SQLite is a good default for this app because it is fast, simple to run locally, and works well for personal progress data. The Express API keeps the database isolated so it can later be swapped for Postgres or another hosted database.
 

@@ -202,6 +202,20 @@ export default function Home() {
     }
   }
 
+  async function deletePhoto(id) {
+    if (!confirm("Delete this photo?")) return;
+    try {
+      setError("");
+      await fetch(`/api/photos/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      await loadData();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   function logout() {
     window.localStorage.removeItem("repiq_token");
     setToken("");
@@ -588,13 +602,14 @@ function PrCard({ pr }) {
   );
 }
 
-function PhotoCard({ photo }) {
+function PhotoCard({ photo, onDelete }) {
   return (
     <article className="photo-card">
       <img src={photo.image} alt={photo.caption || "Progress photo"} />
       <div>
         <strong>{photo.caption || "Progress photo"}</strong>
         <span className="item-meta">{formatDate(photo.date)}</span>
+        {onDelete && <button onClick={() => onDelete(photo.id)} className="delete-btn">Delete</button>}
       </div>
     </article>
   );
@@ -635,11 +650,27 @@ function sortNewest(a, b) {
 }
 
 function formatDate(date) {
-  return new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date(`${date}T00:00:00`));
+  // Normalize date to YYYY-MM-DD format string
+  let dateStr = date;
+  if (date instanceof Date) {
+    dateStr = date.toISOString().slice(0, 10);
+  } else if (typeof date === 'string' && date.length > 10) {
+    // Handle ISO timestamp strings like "2026-05-31T00:00:00Z"
+    dateStr = date.slice(0, 10);
+  }
+  return new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date(`${dateStr}T00:00:00`));
 }
 
 function formatLongDate(date) {
-  return new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric" }).format(new Date(`${date}T00:00:00`));
+  // Normalize date to YYYY-MM-DD format string
+  let dateStr = date;
+  if (date instanceof Date) {
+    dateStr = date.toISOString().slice(0, 10);
+  } else if (typeof date === 'string' && date.length > 10) {
+    // Handle ISO timestamp strings like "2026-05-31T00:00:00Z"
+    dateStr = date.slice(0, 10);
+  }
+  return new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric" }).format(new Date(`${dateStr}T00:00:00`));
 }
 
 function formatWeight(value) {

@@ -1,6 +1,6 @@
 const express = require("express");
 const cors = require("cors");
-const { db, resetDemoData } = require("./db");
+const { db, resetDemoData, ensureSchema } = require("./db");
 const { createPasswordHash, verifyPassword, signJwt, verifyJwt } = require("./auth");
 
 const app = express();
@@ -15,33 +15,35 @@ app.get("/api/health", (_request, response) => {
   response.json({ ok: true });
 });
 
-app.post("/api/auth/signup", (request, response) => {
+app.post("/api/auth/signup", async (request, response) => {
   const { name, email, password } = request.body;
   if (!name || !email || !password) {
     return response.status(400).json({ error: "Name, email, and password are required." });
   }
 
-  const existingUser = db.prepare("SELECT id FROM users WHERE email = ?").get(email.toLowerCase().trim());
+  const existingUser = await db.get("SELECT id FROM users WHERE email = $1", [email.toLowerCase().trim()]);
   if (existingUser) {
     return response.status(409).json({ error: "An account already exists for that email." });
   }
 
   const { salt, hash } = createPasswordHash(password);
-  const result = db
-    .prepare("INSERT INTO users (name, email, password_hash, password_salt) VALUES (?, ?, ?, ?)")
-    .run(name.trim(), email.toLowerCase().trim(), hash, salt);
+  const result = await db.run(
+    "INSERT INTO users (name, email, password_hash, password_salt) VALUES ($1, $2, $3, $4) RETURNING id",
+    [name.trim(), email.toLowerCase().trim(), hash, salt]
+  );
 
-  const token = signJwt({ userId: result.lastInsertRowid });
-  response.status(201).json({ token, user: { id: result.lastInsertRowid, name: name.trim(), email: email.toLowerCase().trim() } });
+  const userId = result.rows[0].id;
+  const token = signJwt({ userId });
+  response.status(201).json({ token, user: { id: userId, name: name.trim(), email: email.toLowerCase().trim() } });
 });
 
-app.post("/api/auth/login", (request, response) => {
+app.post("/api/auth/login", async (request, response) => {
   const { email, password } = request.body;
   if (!email || !password) {
     return response.status(400).json({ error: "Email and password are required." });
   }
 
-  const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email.toLowerCase().trim());
+  const user = await db.get("SELECT * FROM users WHERE email = $1", [email.toLowerCase().trim()]);
   if (!user || !verifyPassword(password, user.password_salt, user.password_hash)) {
     return response.status(401).json({ error: "Invalid email or password." });
   }
@@ -50,8 +52,8 @@ app.post("/api/auth/login", (request, response) => {
   response.json({ token, user: { id: user.id, name: user.name, email: user.email } });
 });
 
-app.get("/api/profile", (request, response) => {
-  const user = getAuthenticatedUser(request);
+app.get("/api/profile", async (request, response) => {
+  const user = await getAuthenticatedUser(request);
   if (!user) {
     return response.status(401).json({ error: "Authentication required." });
   }
@@ -59,21 +61,21 @@ app.get("/api/profile", (request, response) => {
   response.json({ id: user.id, name: user.name, email: user.email, created_at: user.created_at });
 });
 
-app.get("/api/summary", (request, response) => {
-  const user = getAuthenticatedUser(request);
+app.get("/api/summary", async (request, response) => {
+  const user = await getAuthenticatedUser(request);
   if (!user) {
     return response.status(401).json({ error: "Authentication required." });
   }
 
-  response.json({
-    workouts: db.prepare("SELECT * FROM workouts WHERE user_id = ? ORDER BY date DESC, id DESC").all(user.id),
-    body: db.prepare("SELECT * FROM body_measurements WHERE user_id = ? ORDER BY date DESC, id DESC").all(user.id),
-    photos: db.prepare("SELECT * FROM progress_photos WHERE user_id = ? ORDER BY date DESC, id DESC").all(user.id),
-  });
+  const workouts = await db.query("SELECT * FROM workouts WHERE user_id = $1 ORDER BY date DESC, id DESC", [user.id]);
+  const body = await db.query("SELECT * FROM body_measurements WHERE user_id = $1 ORDER BY date DESC, id DESC", [user.id]);
+  const photos = await db.query("SELECT * FROM progress_photos WHERE user_id = $1 ORDER BY date DESC, id DESC", [user.id]);
+
+  response.json({ workouts, body, photos });
 });
 
-app.post("/api/workouts", (request, response) => {
-  const user = getAuthenticatedUser(request);
+app.post("/api/workouts", async (request, response) => {
+  const user = await getAuthenticatedUser(request);
   if (!user) {
     return response.status(401).json({ error: "Authentication required." });
   }
@@ -83,18 +85,17 @@ app.post("/api/workouts", (request, response) => {
     return response.status(400).json({ error: "Workout needs date, exercise, sets, reps, and weight." });
   }
 
-  const result = db
-    .prepare(`
-      INSERT INTO workouts (user_id, date, exercise, sets, reps, weight, notes)
-      VALUES (@user_id, @date, @exercise, @sets, @reps, @weight, @notes)
-    `)
-    .run({ user_id: user.id, date, exercise, sets, reps, weight, notes });
+  const result = await db.run(
+    `INSERT INTO workouts (user_id, date, exercise, sets, reps, weight, notes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [user.id, date, exercise, sets, reps, weight, notes]
+  );
 
-  response.status(201).json(db.prepare("SELECT * FROM workouts WHERE id = ?").get(result.lastInsertRowid));
+  response.status(201).json(result.rows[0]);
 });
 
-app.delete("/api/workouts/:id", (request, response) => {
-  const user = getAuthenticatedUser(request);
+app.delete("/api/workouts/:id", async (request, response) => {
+  const user = await getAuthenticatedUser(request);
   if (!user) {
     return response.status(401).json({ error: "Authentication required." });
   }
@@ -104,16 +105,16 @@ app.delete("/api/workouts/:id", (request, response) => {
     return response.status(400).json({ error: "Workout id is invalid." });
   }
 
-  const result = db.prepare("DELETE FROM workouts WHERE id = ? AND user_id = ?").run(id, user.id);
-  if (!result.changes) {
+  const result = await db.run("DELETE FROM workouts WHERE id = $1 AND user_id = $2", [id, user.id]);
+  if (result.rowCount === 0) {
     return response.status(404).json({ error: "Workout log not found." });
   }
 
   response.json({ ok: true });
 });
 
-app.post("/api/body", (request, response) => {
-  const user = getAuthenticatedUser(request);
+app.post("/api/body", async (request, response) => {
+  const user = await getAuthenticatedUser(request);
   if (!user) {
     return response.status(401).json({ error: "Authentication required." });
   }
@@ -123,18 +124,17 @@ app.post("/api/body", (request, response) => {
     return response.status(400).json({ error: "Body measurement needs date and body weight." });
   }
 
-  const result = db
-    .prepare(`
-      INSERT INTO body_measurements (user_id, date, weight, waist, chest, arms)
-      VALUES (@user_id, @date, @weight, @waist, @chest, @arms)
-    `)
-    .run({ user_id: user.id, date, weight, waist, chest, arms });
+  const result = await db.run(
+    `INSERT INTO body_measurements (user_id, date, weight, waist, chest, arms)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [user.id, date, weight, waist, chest, arms]
+  );
 
-  response.status(201).json(db.prepare("SELECT * FROM body_measurements WHERE id = ?").get(result.lastInsertRowid));
+  response.status(201).json(result.rows[0]);
 });
 
-app.post("/api/photos", (request, response) => {
-  const user = getAuthenticatedUser(request);
+app.post("/api/photos", async (request, response) => {
+  const user = await getAuthenticatedUser(request);
   if (!user) {
     return response.status(401).json({ error: "Authentication required." });
   }
@@ -144,23 +144,41 @@ app.post("/api/photos", (request, response) => {
     return response.status(400).json({ error: "Progress photo needs date and image." });
   }
 
-  const result = db
-    .prepare(`
-      INSERT INTO progress_photos (user_id, date, caption, image)
-      VALUES (@user_id, @date, @caption, @image)
-    `)
-    .run({ user_id: user.id, date, caption, image });
+  const result = await db.run(
+    `INSERT INTO progress_photos (user_id, date, caption, image)
+     VALUES ($1, $2, $3, $4) RETURNING *`,
+    [user.id, date, caption, image]
+  );
 
-  response.status(201).json(db.prepare("SELECT * FROM progress_photos WHERE id = ?").get(result.lastInsertRowid));
+  response.status(201).json(result.rows[0]);
 });
 
-app.post("/api/reset", (request, response) => {
-  const user = getAuthenticatedUser(request);
+app.delete("/api/photos/:id", async (request, response) => {
+  const user = await getAuthenticatedUser(request);
   if (!user) {
     return response.status(401).json({ error: "Authentication required." });
   }
 
-  resetDemoData(user.id);
+  const id = Number(request.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return response.status(400).json({ error: "Photo id is invalid." });
+  }
+
+  const result = await db.run("DELETE FROM progress_photos WHERE id = $1 AND user_id = $2", [id, user.id]);
+  if (result.rowCount === 0) {
+    return response.status(404).json({ error: "Photo not found." });
+  }
+
+  response.json({ ok: true });
+});
+
+app.post("/api/reset", async (request, response) => {
+  const user = await getAuthenticatedUser(request);
+  if (!user) {
+    return response.status(401).json({ error: "Authentication required." });
+  }
+
+  await resetDemoData(user.id);
   response.json({ ok: true });
 });
 
@@ -168,11 +186,20 @@ app.use((_request, response) => {
   response.status(404).json({ error: "Route not found." });
 });
 
-app.listen(port, host, () => {
-  console.log(`RepIQ API running on http://${host}:${port}`);
-});
+// Start server after ensuring DB schema exists
+(async () => {
+  try {
+    await ensureSchema();
+    app.listen(port, host, () => {
+      console.log(`RepIQ API running on http://${host}:${port}`);
+    });
+  } catch (err) {
+    console.error("Failed to initialize database:", err);
+    process.exit(1);
+  }
+})();
 
-function getAuthenticatedUser(request) {
+async function getAuthenticatedUser(request) {
   const authorization = request.headers.authorization || "";
   const token = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : null;
   if (!token) return null;
@@ -180,7 +207,7 @@ function getAuthenticatedUser(request) {
   const payload = verifyJwt(token);
   if (!payload || !payload.userId) return null;
 
-  return db.prepare("SELECT id, name, email, created_at FROM users WHERE id = ?").get(payload.userId);
+  return await db.get("SELECT id, name, email, created_at FROM users WHERE id = $1", [payload.userId]);
 }
 
 function isNumber(value) {
