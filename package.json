@@ -1,0 +1,30 @@
+{
+  "name": "repiq-workout-app",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:client": "next dev client -p 3000",
+    "dev:server": "node --watch server/index.js",
+    "build": "next build client",
+    "start": "concurrently \"npm run start:server\" \"npm run start:client\"",
+    "start:client": "next start client -p 3000",
+    "start:server": "node server/index.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "concurrently": "^9.1.2",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "next": "^15.3.3",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "eslint": "^9.28.0",
+    "eslint-config-next": "^15.3.3"
+  },
+  "overrides": {
+    "postcss": "^8.5.10"
+  }
+}
